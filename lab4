@@ -1,0 +1,107 @@
+import xlwings as xw
+from xlwings.constants import HAlign, VAlign
+import csv
+import pandas as pd
+
+#1. Загрузите данные из файлов `reviews_sample.csv` (__ЛР2__) и `recipes_sample.csv` (__ЛР5__) в виде `pd.DataFrame`.
+#Обратите внимание на корректное считывание столбца(ов) с индексами. Оставьте в таблице с рецептами следующие столбцы: `id`, `name`, `minutes`, `submitted`, `description`, `n_ingredients`
+
+#Загружаю данные из файлов csv в датафреймы, сразу при считывании с помощью параметров функции выполняю требования по условию
+reviews = pd.read_csv("reviews_sample.csv", index_col=0)
+recipes = pd.read_csv("recipes_sample.csv", usecols=['id', 'name', 'minutes', 'submitted', 'description', 'n_ingredients'], parse_dates= ['submitted'])
+
+#2. Случайным образом выберите 5% строк из каждой таблицы и сохраните две таблицы на разные листы в один файл `recipes.xlsx`. Дайте листам названия "Рецепты" и "Отзывы", соответствующие содержанию таблиц. 
+
+#Использую параметр frac=0.05 для выборки 5%, random_state=1 для того, чтобы при повторном запуске кода рандом значения не менялись
+frac_recipes = recipes.sample(frac=0.05, random_state=1)
+frac_reviews = reviews.sample(frac=0.05, random_state=1)
+
+#Сохраняю xlsx файл, присваиваю имена листов, отбрасываю индексы датафреймов
+with pd.ExcelWriter("recipes.xlsx") as writer:
+  frac_recipes.to_excel(writer, sheet_name="Рецепты", index=False)
+  frac_reviews.to_excel(writer, sheet_name="Отзывы", index=False)
+
+#3. Используя `xlwings`, добавьте на лист `Рецепты` столбец `seconds_assign`, показывающий время выполнения рецепта в секундах. Выполните задание при помощи присваивания массива значений диапазону ячеек.
+wb = xw.Book("recipes.xlsx")
+
+#Делаю активным первый лист, буду обращаться к нему через xw
+wb.sheets[0].activate()
+
+#Добавляю столбец в датафрейм с временем выполнения рецепта в сек
+frac_recipes["seconds_assign"] = frac_recipes["minutes"] * 60
+
+#Добавляю столбец на лист "Рецепты", присваиваю ему значения столбца датафрейма
+xw.Range((1, recipes.shape[1]+1)).options(index=False).value = frac_recipes["seconds_assign"]
+
+#4. Используя `xlwings`, добавьте на лист `Рецепты` столбец `seconds_formula`, показывающий время выполнения рецепта в секундах. Выполните задание при помощи формул Excel.
+xw.Range('H1').value = 'seconds_formula'
+#Формула растягивается сама и выполняется для всего диапазона
+xw.Range(f'H2:H{frac_recipes.shape[0]+1}').formula = '=C2*60'
+
+#5. Сделайте названия всех добавленных столбцов полужирными и выровняйте по центру ячейки.
+#Забираю все заголовки с помощью expand
+headers = xw.Range((1, 1)).expand('right')
+headers.font.bold = True
+#Центрирую по горизонтали и вертикали
+headers.api.HorizontalAlignment = HAlign.xlHAlignCenter
+headers.api.VerticalAlignment = VAlign.xlVAlignCenter
+
+#6. Раскрасьте ячейки столбца `minutes` в соответствии со следующим правилом: если рецепт выполняется быстрее 5 минут, то цвет - зеленый; от 5 до 10 минут - жёлтый; и больше 10 - красный.
+def colorize(col):
+  #col - массив значений столбца minutes
+  for i in range(len(col)):
+    if col[i] < 5:
+      #Зеленый
+      xw.Range((i+2, 3)).color = (51, 102, 0)
+    elif (col[i] >= 5) and (col[i] < 10):
+      #Желтый
+      xw.Range((i+2, 3)).color = (255, 255, 0)
+    else:
+      #Красный
+      xw.Range((i+2, 3)).color = (255, 0, 0)
+
+column = xw.Range('C2').expand('down').value
+colorize(column)
+
+#7. Добавьте на лист `Рецепты`  столбец `n_reviews`, содержащий кол-во отзывов для этого рецепта. Выполните задание при помощи формул Excel.
+xw.Range('I1').value = 'n_reviews'
+#Формула растягивается на диапазон столбца I листа "Рецепты" и считает кол-во вхождений каждого id рецепта в столбце recipe_id листа "Отзывы"
+xw.Range(f'I2:I{frac_recipes.shape[0]+1}').formula = f'=COUNTIF({wb.sheets[1].name}!B:B, B2)'
+
+#8. Напишите функцию `validate()`, которая проверяет соответствие всех строк из листа `Отзывы` следующим правилам:
+#    * Рейтинг - это число от 0 до 5 включительно
+#    * Соответствующий рецепт имеется на листе `Рецепты`
+#    
+#В случае несоответствия этим правилам, выделите строку красным цветом
+ 
+def validate():
+  #Массив значений - id рецептов листа "Рецепты"
+  recipe_ids = xw.Range('B2').expand('down').value
+  #Массив значений - recipe_id листа "Отзывы"
+  review_ids = wb.sheets[1].range('B2').expand('down').value
+  #Массив значений столдца "rating" листа "Отзывы"
+  ratings = wb.sheets[1].range('D2').expand('down').value 
+  #Идея в том, что если рейтинг от 0 до 5 и соотв. рецепт есть на листе "Рецепты", перехожу к следующей итерации
+  #Иначе всю эту строку листа "Отзывы" выделяю красным
+  for i in range(len(ratings)):
+    if (0 <= ratings[i] <= 5):
+      if review_ids[i] in recipe_ids:
+        continue
+    wb.sheets[1].range((i+2, 1)).expand('right').color = (255, 0, 0)
+
+validate()
+
+#9. В файле `recipes_model.csv` находится модель данных предметной области "рецепты". При помощи пакета `csv` считайте эти данные. 
+#При помощи пакета `xlwings` запишите данные на лист `Модель` книги `recipes_model.xlsx`, начиная с ячейки `A2`, не используя циклы. Сделайте скриншот текущего состояния листа и прикрепите в ячейку ноутбука. 
+
+data = []
+#Считываю csv файл, сначала использовал стандартный разделитель, но после проверки выяснилось что разделитель \t
+with open('recipes_model.csv', 'r', encoding='utf-8') as file:
+    csv_reader = csv.reader(file, delimiter='\t')
+    for row in csv_reader:
+        data.append(row)
+
+#Добавляю новый лист "Модель" после листа "Отзывы"
+wb.sheets.add(name="Модель", after=wb.sheets[1].name)
+#Записываю данные на лист с помощью присваивания массива значений ячейкам, скриншот под именем "screenshot1" в папке проекта
+wb.sheets['Модель'].range('A2').value = data[1:]
